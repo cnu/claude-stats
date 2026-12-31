@@ -51,8 +51,9 @@ claude-stats ingest [flags]
 2. Checks each file against `ingest_meta` table — skips files with unchanged size and modification time
 3. Parses each JSONL file line by line, extracting messages, tool uses, and token counts
 4. Calculates costs from token counts using embedded pricing tables (or uses pre-calculated `costUSD` if present)
-5. Detects subagent files in `<session-id>/subagents/` directories and merges their data into the parent session
-6. Rebuilds the `daily_stats` aggregation table
+5. Counts the usage of each API message once, even though Claude Code repeats it on several lines
+6. Detects subagent files in `<session-id>/subagents/` directories and merges their data into the parent session
+7. Rebuilds the `daily_stats` aggregation table
 
 ### Examples
 
@@ -79,6 +80,7 @@ claude-stats ingest --since 2026-03-01 --project my-app --verbose
 ### When to Re-Ingest
 
 - **Normally: never.** The TUI auto-ingests on launch, and `ingest` is incremental.
+- **After upgrading to 0.4.1:** Run `ingest`, then `recalc` once, to correct double-counted usage.
 - **After upgrading claude-stats:** If a new version changes cost calculation or schema, run `ingest --full`.
 - **After deleting the database:** Run `ingest` to rebuild from scratch.
 - **Debugging:** Use `--verbose` to see which files are being processed.

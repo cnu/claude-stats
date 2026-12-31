@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
+**Token and cost totals decrease, typically by about half.** Earlier versions counted the usage of one API message several times. After you upgrade, back up with `claude-stats export dump -o backup.db`, run `claude-stats ingest`, then run `claude-stats recalc` once.
+
+### Added
+
+- `ingest` and the TUI dashboard show a notice if older messages still need `recalc`.
+
+### Fixed
+
+- Claude Code writes one API message as several JSONL lines that each repeat its usage. The usage is now counted once, also when a resumed session copies the lines into another file.
+- Subagent messages were dropped when the parent session file changed and the subagent files did not.
+- Ingest of some resumed sessions failed with `FOREIGN KEY constraint failed`.
+- Tool uses were stored again each time a subagent file was re-ingested.
+- Re-ingest of changed sessions was slow on large databases, because of a missing index.
+
+### Changed
+
+- `recalc` corrects double-counted usage on rows from earlier versions. The JSONL files are not needed.
+- Database schema version 3 adds a `messages.api_message_id` column. Existing databases are migrated automatically, and the next ingest reads every JSONL file again.
+- Ingest updates messages in place, and no longer deletes stored messages that are missing from the JSONL file.
+
 ## [0.4.0] - 2026-10-13
 
 Fetches the latest model pricing and fixes wrong costs for new and recent Claude models.
@@ -93,6 +115,7 @@ Initial release. Core functionality for ingesting and querying Claude Code usage
 - **Model pricing engine** — embedded pricing tables for Opus, Sonnet, and Haiku model families with automatic cost calculation from token counts
 - **Version command** — prints version, build date, Go version, and OS/architecture
 
+[0.4.1]: https://github.com/cnu/claude-stats/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/cnu/claude-stats/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/cnu/claude-stats/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cnu/claude-stats/compare/v0.1.2...v0.2.0

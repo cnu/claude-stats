@@ -76,7 +76,9 @@ From `message.usage`:
 
 ### Streaming Updates
 
-Claude Code appends to JSONL files as responses stream in. The same message UUID may appear multiple times with updated token counts. claude-stats handles this with `INSERT OR REPLACE` — the last occurrence wins.
+Claude Code appends to JSONL files as responses stream in. The same message UUID may appear multiple times with updated token counts. claude-stats updates the stored row — the last occurrence wins.
+
+One API message is also split into several lines, one per content block. Each line has its own `uuid`, but they share `message.id` and repeat the same usage. claude-stats stores the usage on the first row of the message and zero on the others, so sums over `messages` count it once. This also applies when a resumed session copies lines into a second file; copied messages stay with their original session.
 
 ### Parsing Behavior
 
@@ -143,6 +145,7 @@ One row per message. Includes both parent session and subagent messages.
 | `cost_usd` | REAL | Cost for this message |
 | `duration_ms` | INTEGER | Processing time in ms |
 | `content_preview` | TEXT | First 200 chars of text content |
+| `api_message_id` | TEXT | API message ID shared by split lines. NULL on rows ingested before 0.4.1 until `recalc` repairs them |
 
 ### `tool_uses`
 
@@ -192,6 +195,8 @@ Tracks which files have been ingested and their state at ingestion time. Used fo
 - `idx_messages_timestamp` — messages(timestamp)
 - `idx_messages_model` — messages(model)
 - `idx_messages_role` — messages(role)
+- `idx_messages_api_id` — messages(api_message_id)
+- `idx_tool_uses_message` — tool_uses(message_uuid)
 - `idx_tool_uses_name` — tool_uses(tool_name)
 - `idx_tool_uses_session` — tool_uses(session_id)
 - `idx_sessions_project` — sessions(project_name)

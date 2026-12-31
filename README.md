@@ -70,6 +70,8 @@ claude-stats ingest --project myapp      # Only sessions matching project name
 
 Reprices every message with the latest model pricing, using the token counts already stored in the database. The JSONL files are not needed, so this also works after Claude Code has deleted old transcripts. Session and daily totals are updated.
 
+Versions before 0.4.1 counted the usage of one API message several times. Run `recalc` once after you upgrade to correct old rows. Back up first with `claude-stats export dump -o backup.db`.
+
 ```bash
 claude-stats recalc              # Fetch latest pricing and recalculate all costs
 claude-stats recalc --offline    # Recalculate with cached or built-in pricing
@@ -193,6 +195,8 @@ Claude Code spawns subagents for complex tasks. Their JSONL files are stored at 
 | `ingest_meta` | Tracks which files have been ingested (for incremental ingest) |
 
 ## Cost Calculation
+
+Claude Code writes one API message as several JSONL lines that repeat the same usage. claude-stats counts it once.
 
 Costs are calculated from token counts. Before `ingest`, `recalc`, and the TUI's auto-ingest, claude-stats downloads the latest Anthropic model prices from the [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) and caches them for 24 hours in `pricing.json` next to the database. If the download fails, it uses the cached copy (even if stale), then a built-in table. Use `--offline` to skip the download.
 

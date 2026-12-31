@@ -10,6 +10,8 @@ claude-stats tui
 
 By default, the TUI runs a quick incremental ingest before launching. Skip it with `--skip-ingest` if you've already ingested recently and want a faster start.
 
+After an upgrade from a version before 0.4.1, the Dashboard shows a notice if older messages still have double-counted usage. Run `claude-stats recalc` once to correct the totals and remove the notice.
+
 ## Navigation
 
 ### Global Shortcuts
