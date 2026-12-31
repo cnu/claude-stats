@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -192,25 +191,12 @@ func costSummaryJSON(w io.Writer, summary *db.DashboardSummary, monthly []db.Mon
 	return enc.Encode(report)
 }
 
-// Dump copies the SQLite database file to the specified output path.
+// Dump writes a complete copy of the SQLite database to the output path.
 func Dump(srcDBPath, outputPath string) error {
-	src, err := os.Open(srcDBPath)
-	if err != nil {
-		return fmt.Errorf("open source db: %w", err)
+	if err := db.Backup(srcDBPath, outputPath); err != nil {
+		return fmt.Errorf("dump database: %w", err)
 	}
-	defer src.Close() //nolint:errcheck
-
-	dst, err := os.Create(outputPath)
-	if err != nil {
-		return fmt.Errorf("create output file: %w", err)
-	}
-	defer dst.Close() //nolint:errcheck
-
-	if _, err := io.Copy(dst, src); err != nil {
-		return fmt.Errorf("copy database: %w", err)
-	}
-
-	return dst.Close()
+	return nil
 }
 
 // SessionTranscript exports one session transcript as Markdown.

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"log/slog"
+	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/cnu/claude-stats/internal/db"
@@ -42,7 +43,8 @@ func runTUI(cmd *cobra.Command, args []string) error {
 	return err
 }
 
-// quickIngest runs a fast incremental ingest before launching TUI.
+// quickIngest runs a fast incremental ingest before launching the TUI
+// or building a report.
 func quickIngest(database *db.DB) {
 	files, err := parser.ScanDirectory(claudeDir)
 	if err != nil {
@@ -79,6 +81,6 @@ func quickIngest(database *db.DB) {
 	if ingested > 0 {
 		tz := getTimezone()
 		_ = database.RebuildDailyStats(tz)
-		fmt.Printf("Ingested %d new/updated files\n", ingested)
+		fmt.Fprintf(os.Stderr, "Ingested %d new/updated files\n", ingested)
 	}
 }
