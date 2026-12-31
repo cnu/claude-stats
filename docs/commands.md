@@ -275,8 +275,9 @@ claude-stats wrapped [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--year <year>` | This year; in January, last year | Year to show |
-| `--format <fmt>` | `text` | Output format: `text`, `json`, `markdown` |
-| `-o, --output <file>` | stdout | Output file |
+| `--format <fmt>` | `text` | Output format: `text`, `json`, `markdown`, `png` |
+| `--landscape` | `false` | With `png`: 1600x900 instead of 1080x1350 |
+| `-o, --output <file>` | stdout | Output file. Required for `png` |
 | `--include <file>` | | Database dump of another machine to combine. Repeat for more machines |
 | `--hide-projects` | `false` | Replace project names with `Project 1`, `Project 2`, ... |
 | `--skip-ingest` | `false` | Do not ingest new files first |
@@ -289,6 +290,17 @@ claude-stats wrapped [flags]
 - **Longest session** is active time: pauses of 15 minutes or more do not count.
 - **Peak hour and weekday** are the ones with the most messages, including tool results and subagent messages.
 - **Saved by caching** compares the cost with the same tokens at the normal input price, after the extra price of cache writes.
+
+### Sharing an Image
+
+```bash
+claude-stats wrapped --format png -o wrapped.png              # Portrait, 1080x1350
+claude-stats wrapped --format png --landscape -o wide.png     # Landscape, 1600x900
+```
+
+The dial is a 24-hour clock with midnight at the top. Each bar is the number of messages in that hour, and the bright one is your peak hour. The colors depend on your work pattern.
+
+The image shows your total cost, but no project names, tool names, or machine names. The text, JSON, and Markdown formats show project names unless you use `--hide-projects`.
 
 ### Combining Machines
 

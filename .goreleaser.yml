@@ -28,6 +28,7 @@ archives:
     files:
       - LICENSE
       - README.md
+      - internal/wrapped/fonts/OFL.txt
 
 checksum:
   name_template: "checksums.txt"

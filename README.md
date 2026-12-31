@@ -119,6 +119,7 @@ Shows your year in review: totals, top models, projects and tools, work pattern,
 claude-stats wrapped                                  # This year (in January: last year)
 claude-stats wrapped --year 2026 --hide-projects      # Without project names, for sharing
 claude-stats wrapped --format markdown -o wrapped.md  # Or --format json
+claude-stats wrapped --format png -o wrapped.png      # Image to share (add --landscape for a wide one)
 claude-stats wrapped --include laptop.db              # Combine with a dump from another machine
 ```
 

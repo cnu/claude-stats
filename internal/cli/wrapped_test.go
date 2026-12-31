@@ -95,6 +95,28 @@ func TestRunWrapped_Errors(t *testing.T) {
 	assert.ErrorContains(t, runWrapped(wrappedCmd, nil), "unknown format")
 }
 
+func TestRunWrapped_PNG(t *testing.T) {
+	local := filepath.Join(t.TempDir(), "local.db")
+	wrappedDB(t, local, "a")
+	out := setWrappedFlags(t, local)
+	wrappedFormat, wrappedLandscape = "png", true
+	t.Cleanup(func() { wrappedLandscape = false })
+	require.NoError(t, runWrapped(wrappedCmd, nil))
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "\x89PNG", string(data[:4]))
+
+	require.NoError(t, os.Remove(out))
+	wrappedYear = 2020
+	assert.ErrorIs(t, runWrapped(wrappedCmd, nil), wrapped.ErrNoUsage)
+	assert.NoFileExists(t, out)
+
+	wrappedOutput = ""
+	assert.ErrorContains(t, runWrapped(wrappedCmd, nil), "needs an output file")
+	wrappedFormat = "json"
+	assert.ErrorContains(t, runWrapped(wrappedCmd, nil), "needs --format png")
+}
+
 func TestDefaultWrappedYear(t *testing.T) {
 	assert.Equal(t, 2026, defaultWrappedYear(time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)))
 	assert.Equal(t, 2026, defaultWrappedYear(time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)))

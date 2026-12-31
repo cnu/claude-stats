@@ -18,6 +18,14 @@ const (
 	dateLayout     = "2006-01-02"
 )
 
+// The names of the work patterns.
+const (
+	labelEarly   = "Early bird"
+	labelDay     = "Daytime builder"
+	labelEvening = "Evening coder"
+	labelNight   = "Night owl"
+)
+
 // Options configures a report.
 type Options struct {
 	Year         int
@@ -78,9 +86,10 @@ type Ranked struct {
 
 // Pattern describes when messages were written.
 type Pattern struct {
-	PeakHour    int    `json:"peak_hour"`
-	PeakWeekday string `json:"peak_weekday"`
-	Label       string `json:"label"`
+	PeakHour    int     `json:"peak_hour"`
+	PeakWeekday string  `json:"peak_weekday"`
+	Label       string  `json:"label"`
+	Hours       [24]int `json:"messages_by_hour"`
 }
 
 // Records holds the best values of the year.
@@ -319,16 +328,16 @@ func workPattern(hours [24]int, weekdays [7]int) Pattern {
 		}
 	}
 
-	label := "Night owl"
+	label := labelNight
 	switch {
 	case hour >= 5 && hour < 11:
-		label = "Early bird"
+		label = labelEarly
 	case hour >= 11 && hour < 17:
-		label = "Daytime builder"
+		label = labelDay
 	case hour >= 17 && hour < 21:
-		label = "Evening coder"
+		label = labelEvening
 	}
-	return Pattern{PeakHour: hour, PeakWeekday: time.Weekday(weekday).String(), Label: label}
+	return Pattern{PeakHour: hour, PeakWeekday: time.Weekday(weekday).String(), Label: label, Hours: hours}
 }
 
 func records(sessions map[string]*session, days map[string]float64, day func(int64) string) Records {

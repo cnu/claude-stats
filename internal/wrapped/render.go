@@ -204,7 +204,7 @@ func cards(r *Report) []card {
 	rec := r.Records
 	out = append(out,
 		card{title: r.Pattern.Label, rows: [][]string{
-			{"Peak hour", fmt.Sprintf("%02d:00–%02d:00", r.Pattern.PeakHour, (r.Pattern.PeakHour+1)%24)},
+			{"Peak hour", peakHours(r.Pattern)},
 			{"Peak weekday", r.Pattern.PeakWeekday},
 			{"Timezone", r.Timezone},
 		}},
@@ -237,6 +237,10 @@ func cards(r *Report) []card {
 		months.bars = append(months.bars, bar)
 	}
 	return append(out, months)
+}
+
+func peakHours(p Pattern) string {
+	return fmt.Sprintf("%02d:00–%02d:00", p.PeakHour, (p.PeakHour+1)%24)
 }
 
 func rankedRows(list []Ranked, unit string) [][]string {

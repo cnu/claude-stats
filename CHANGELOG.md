@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `wrapped` command — your year in review, as text, JSON, or Markdown. `--include` combines database dumps from other machines and counts messages that are on several machines once.
+- `wrapped --format png` makes an image to share on social media, in portrait or `--landscape`. It has no project names.
 
 ### Fixed
 

@@ -3,6 +3,9 @@ package wrapped
 import (
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/draw"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +164,67 @@ func TestBuild_MergeDoesNotDependOnOrder(t *testing.T) {
 	first, second = build(Options{}, x, y), build(Options{}, y, x)
 	first.Machines, second.Machines = nil, nil
 	assert.Equal(t, first, second)
+}
+
+func TestWriteImage(t *testing.T) {
+	small := build(Options{}, []db.UsageMessage{msg("1", "a", "s", utc(1, 5, 9, 0), 1.5)})
+	large := build(Options{}, []db.UsageMessage{msg("1", "a", "s", utc(1, 5, 13, 0), 1)})
+	large.Totals.CostUSD, large.Totals.Sessions, large.Totals.CacheRead = 12_345_678, 1_234_567, 9_999_900_000_000
+	large.Models[0].Name = "日本-" + strings.Repeat("long-model-name-", 10)
+	for name, r := range map[string]*Report{"small": small, "large": large} {
+		for _, landscape := range []bool{false, true} {
+			var out bytes.Buffer
+			require.NoError(t, WriteImage(&out, r, landscape), name)
+			img, err := png.Decode(&out)
+			require.NoError(t, err)
+			want := image.Pt(1080, 1350)
+			if landscape {
+				want = image.Pt(1600, 900)
+			}
+			assert.Equal(t, want, img.Bounds().Size())
+
+			// All content stays inside the margin. The dial can be up to 30 px wider.
+			pixels := image.NewRGBA(img.Bounds())
+			draw.Draw(pixels, pixels.Bounds(), img, image.Point{}, draw.Src)
+			background := [4]byte(pixels.Pix[:4])
+			drawn := 0
+			for y := range want.Y {
+				for x := range want.X {
+					if i := pixels.PixOffset(x, y); [4]byte(pixels.Pix[i:i+4]) == background {
+						continue
+					}
+					drawn++
+					if x < 40 || x >= want.X-40 || y < 40 || y >= want.Y-40 {
+						t.Fatalf("%s: pixel at %d,%d is outside the margin", name, x, y)
+					}
+				}
+			}
+			assert.Greater(t, drawn, 10_000)
+		}
+	}
+
+	var out bytes.Buffer
+	assert.ErrorIs(t, WriteImage(&out, build(Options{}, nil), false), ErrNoUsage)
+	assert.Zero(t, out.Len())
+}
+
+func TestCanvasFit(t *testing.T) {
+	c, err := newCanvas(10, 10, paletteFor(labelNight))
+	require.NoError(t, err)
+	s, size := c.fit(c.bold, 72, 300, strings.Repeat("wide ", 20))
+	assert.EqualValues(t, minTextSize, size)
+	assert.True(t, strings.HasSuffix(s, "…"))
+	assert.LessOrEqual(t, c.measure(c.bold, size, s), 300.0)
+	assert.Equal(t, "a?", drawable(c.bold, "a日"))
+}
+
+func TestModelTitle(t *testing.T) {
+	for id, want := range map[string]string{
+		"claude-opus-5-5": "Opus 5.5", "claude-opus-5": "Opus 5", "claude-3-5-sonnet-20241022": "3.5 Sonnet",
+		"claude-haiku-4-5-20251001": "Haiku 4.5", "gpt-x": "gpt-x", "claude-": "claude-",
+	} {
+		assert.Equal(t, want, modelTitle(id), id)
+	}
 }
 
 func TestWriteText_LongProjectName(t *testing.T) {

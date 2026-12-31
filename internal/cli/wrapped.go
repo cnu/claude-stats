@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,7 @@ var (
 	wrappedInclude      []string
 	wrappedHideProjects bool
 	wrappedSkipIngest   bool
+	wrappedLandscape    bool
 )
 
 var wrappedCmd = &cobra.Command{
@@ -29,15 +31,17 @@ var wrappedCmd = &cobra.Command{
 		"To combine several machines, run `claude-stats export dump -o other.db` on each other machine, copy the " +
 		"file here, and add it with --include. Included files are not changed or imported.",
 	Example: "  claude-stats wrapped --year 2026\n" +
-		"  claude-stats wrapped --include laptop.db --format markdown -o wrapped.md",
+		"  claude-stats wrapped --include laptop.db --format markdown -o wrapped.md\n" +
+		"  claude-stats wrapped --format png -o wrapped.png",
 	Args: cobra.NoArgs,
 	RunE: runWrapped,
 }
 
 func init() {
 	wrappedCmd.Flags().IntVar(&wrappedYear, "year", 0, "Year to show (default: this year, or last year in January)")
-	wrappedCmd.Flags().StringVar(&wrappedFormat, "format", "text", "Output format: text, json, markdown")
-	wrappedCmd.Flags().StringVarP(&wrappedOutput, "output", "o", "", "Output file (default: stdout)")
+	wrappedCmd.Flags().StringVar(&wrappedFormat, "format", "text", "Output format: text, json, markdown, png")
+	wrappedCmd.Flags().BoolVar(&wrappedLandscape, "landscape", false, "Make a wide png (1600x900) instead of a tall one (1080x1350)")
+	wrappedCmd.Flags().StringVarP(&wrappedOutput, "output", "o", "", "Output file (default: stdout; required for png)")
 	wrappedCmd.Flags().StringArrayVar(&wrappedInclude, "include", nil, "Database dump of another machine to combine (repeatable)")
 	wrappedCmd.Flags().BoolVar(&wrappedHideProjects, "hide-projects", false, "Replace project names, for sharing")
 	wrappedCmd.Flags().BoolVar(&wrappedSkipIngest, "skip-ingest", false, "Do not ingest new files first")
@@ -48,8 +52,15 @@ func init() {
 func runWrapped(cmd *cobra.Command, args []string) error {
 	switch wrappedFormat {
 	case "text", "json", "markdown":
+		if wrappedLandscape {
+			return errors.New("--landscape needs --format png")
+		}
+	case "png":
+		if wrappedOutput == "" {
+			return errors.New("--format png needs an output file: add -o wrapped.png")
+		}
 	default:
-		return fmt.Errorf("unknown format %q: use text, json, or markdown", wrappedFormat)
+		return fmt.Errorf("unknown format %q: use text, json, markdown, or png", wrappedFormat)
 	}
 
 	// The database can be a new file, which os.SameFile cannot compare.
@@ -98,6 +109,14 @@ func runWrapped(cmd *cobra.Command, args []string) error {
 		HideProjects: wrappedHideProjects,
 	})
 
+	// Draw before the output file is created, so that an error leaves no file.
+	var image bytes.Buffer
+	if wrappedFormat == "png" {
+		if err := wrapped.WriteImage(&image, report, wrappedLandscape); err != nil {
+			return err
+		}
+	}
+
 	w, cleanup, err := getOutputWriter(wrappedOutput)
 	if err != nil {
 		return err
@@ -105,6 +124,11 @@ func runWrapped(cmd *cobra.Command, args []string) error {
 	defer cleanup()
 
 	switch wrappedFormat {
+	case "png":
+		if _, err := image.WriteTo(w); err != nil {
+			return fmt.Errorf("write image: %w", err)
+		}
+		return nil
 	case "json":
 		return wrapped.WriteJSON(w, report)
 	case "markdown":
