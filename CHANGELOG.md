@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-31
 
 ### Added
 
@@ -128,6 +128,7 @@ Initial release. Core functionality for ingesting and querying Claude Code usage
 - **Model pricing engine** — embedded pricing tables for Opus, Sonnet, and Haiku model families with automatic cost calculation from token counts
 - **Version command** — prints version, build date, Go version, and OS/architecture
 
+[0.5.0]: https://github.com/cnu/claude-stats/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/cnu/claude-stats/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/cnu/claude-stats/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/cnu/claude-stats/compare/v0.2.0...v0.3.0

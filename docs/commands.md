@@ -317,7 +317,7 @@ claude-stats wrapped --include laptop.db
 
 The included file is opened read-only, and nothing is imported into your database. Messages that are on both machines, for example because a session moved, are counted once. When you combine machines, all costs are calculated again with the prices on this machine, so the total can differ slightly from the sum of the dashboards.
 
-Make the dump with a version that has the `wrapped` command. With version 0.4.1, `export dump` can miss recent data, so use `sqlite3 ~/.claude-stats/claude-stats.db "VACUUM INTO 'laptop.db'"` instead. Dumps from earlier versions are refused.
+Make the dump with version 0.5.0 or later. With version 0.4.1, `export dump` can miss recent data, so use `sqlite3 ~/.claude-stats/claude-stats.db "VACUUM INTO 'laptop.db'"` instead. Dumps from earlier versions are refused.
 
 The dump contains your project paths and the start of each message, so do not share it.
 
