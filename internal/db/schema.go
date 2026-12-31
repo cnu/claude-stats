@@ -90,3 +90,15 @@ CREATE INDEX IF NOT EXISTS idx_sessions_first_msg ON sessions(first_message_at);
 const migration2 = `
 ALTER TABLE messages ADD COLUMN cost_recorded INTEGER DEFAULT 0;
 `
+
+// migration3 stores the API message ID, because Claude Code writes one API
+// message as several JSONL lines that each repeat its usage. NULL marks rows
+// ingested before this migration, which RecalculateCosts repairs. Clearing
+// ingest_meta makes the next ingest read every file again, to fill in the IDs
+// and restore subagent messages that earlier versions dropped.
+const migration3 = `
+ALTER TABLE messages ADD COLUMN api_message_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_messages_api_id ON messages(api_message_id);
+CREATE INDEX IF NOT EXISTS idx_tool_uses_message ON tool_uses(message_uuid);
+DELETE FROM ingest_meta;
+`

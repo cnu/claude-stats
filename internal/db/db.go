@@ -101,6 +101,7 @@ func (db *DB) RunMigrations() error {
 	}{
 		{1, migration1},
 		{2, migration2},
+		{3, migration3},
 	}
 
 	for _, m := range migrations {

@@ -28,7 +28,9 @@ type DataLoadedMsg struct {
 	Summary *db.DashboardSummary
 	Daily   []db.DailyCostEntry
 	Models  []db.ModelCostBreakdown
-	Err     error
+	// NeedsRepair is true if old messages still have double-counted usage.
+	NeedsRepair bool
+	Err         error
 }
 
 // RefreshMsg triggers a data reload.
@@ -346,9 +348,15 @@ func (a App) loadData() tea.Msg {
 		return DataLoadedMsg{Err: err}
 	}
 
+	needsRepair, err := a.db.NeedsUsageRepair()
+	if err != nil {
+		return DataLoadedMsg{Err: err}
+	}
+
 	return DataLoadedMsg{
-		Summary: summary,
-		Daily:   daily,
-		Models:  models,
+		Summary:     summary,
+		Daily:       daily,
+		Models:      models,
+		NeedsRepair: needsRepair,
 	}
 }

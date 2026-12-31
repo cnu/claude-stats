@@ -37,6 +37,9 @@ func runRecalc(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("rebuild daily stats: %w", err)
 	}
 
+	if res.Repaired > 0 {
+		fmt.Printf("Corrected double-counted usage on %d messages\n", res.Repaired)
+	}
 	fmt.Printf("Repriced %d messages (%d changed). Total cost: $%.2f -> $%.2f\n",
 		res.Messages, res.Changed, res.OldTotal, res.NewTotal)
 	return nil

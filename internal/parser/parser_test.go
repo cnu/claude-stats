@@ -424,3 +424,9 @@ func TestScanDirectory_IncludesSubagents(t *testing.T) {
 	assert.Equal(t, "session1", subagentFile.SessionID) // Gets parent session ID
 	assert.True(t, subagentFile.IsSubagent)
 }
+
+func TestParseLine_MessageID(t *testing.T) {
+	msg, err := ParseLine([]byte(`{"sessionId":"s","uuid":"u","timestamp":"2026-03-01T10:00:00Z","type":"assistant","message":{"id":"msg_01","role":"assistant","content":[]}}`))
+	require.NoError(t, err)
+	assert.Equal(t, "msg_01", msg.MessageID)
+}

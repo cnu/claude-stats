@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"fmt"
 
 	"github.com/cnu/claude-stats/internal/pricing"
@@ -8,6 +9,7 @@ import (
 
 // RecalcResult summarizes a cost recalculation.
 type RecalcResult struct {
+	Repaired int     // messages whose double-counted usage was corrected
 	Messages int     // assistant messages repriced
 	Changed  int     // messages whose cost changed
 	OldTotal float64 // total cost of all messages before
@@ -16,7 +18,8 @@ type RecalcResult struct {
 
 // RecalculateCosts reprices every assistant message from the token counts and
 // model stored in the database, using the active pricing table, and then
-// updates the session totals. It does not need the JSONL files. Costs that came
+// updates the session totals. It first corrects usage that earlier versions
+// counted more than once. It does not need the JSONL files. Costs that came
 // from the JSONL costUSD field are kept. Call RebuildDailyStats afterwards.
 func (db *DB) RecalculateCosts() (RecalcResult, error) {
 	var res RecalcResult
@@ -29,6 +32,10 @@ func (db *DB) RecalculateCosts() (RecalcResult, error) {
 
 	if err := tx.QueryRow("SELECT COALESCE(SUM(cost_usd), 0) FROM messages").Scan(&res.OldTotal); err != nil {
 		return res, fmt.Errorf("sum old cost: %w", err)
+	}
+
+	if res.Repaired, err = repairLegacyUsage(tx); err != nil {
+		return res, fmt.Errorf("repair usage: %w", err)
 	}
 
 	rows, err := tx.Query(`
@@ -80,10 +87,8 @@ func (db *DB) RecalculateCosts() (RecalcResult, error) {
 	}
 	res.Changed = len(updates)
 
-	if _, err := tx.Exec(`
-		UPDATE sessions SET total_cost_usd =
-			(SELECT COALESCE(SUM(cost_usd), 0) FROM messages WHERE messages.session_id = sessions.session_id)`); err != nil {
-		return res, fmt.Errorf("update session totals: %w", err)
+	if err := updateAllSessionAggregates(tx); err != nil {
+		return res, err
 	}
 
 	if err := tx.QueryRow("SELECT COALESCE(SUM(cost_usd), 0) FROM messages").Scan(&res.NewTotal); err != nil {
@@ -94,4 +99,31 @@ func (db *DB) RecalculateCosts() (RecalcResult, error) {
 		return res, fmt.Errorf("commit: %w", err)
 	}
 	return res, nil
+}
+
+// updateAllSessionAggregates recomputes the totals of every session.
+func updateAllSessionAggregates(tx *sql.Tx) error {
+	rows, err := tx.Query("SELECT session_id FROM sessions")
+	if err != nil {
+		return fmt.Errorf("query sessions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("scan session: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate sessions: %w", err)
+	}
+	for _, id := range ids {
+		if err := updateSessionAggregates(tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

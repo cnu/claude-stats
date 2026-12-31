@@ -17,11 +17,11 @@ func TestOpenMemory(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close() //nolint:errcheck
 
-	// Verify schema version is 1
+	// Verify the schema is at the latest version
 	var version int
 	err = db.conn.QueryRow("SELECT MAX(version) FROM schema_version").Scan(&version)
 	require.NoError(t, err)
-	assert.Equal(t, 2, version)
+	assert.Equal(t, 3, version)
 }
 
 func TestMigrations_Idempotent(t *testing.T) {
@@ -164,19 +164,22 @@ func TestIngestSession_ReIngest(t *testing.T) {
 	err = db.IngestSession(sf, messages)
 	require.NoError(t, err)
 
-	// Re-ingest with different data
+	// Re-ingest after the file changed and grew
 	messages2 := []parser.ParsedMessage{
-		{SessionID: "sess-reingest", UUID: "msg-r2", Timestamp: ts, Role: "user", ContentPreview: "v2"},
+		{SessionID: "sess-reingest", UUID: "msg-r1", Timestamp: ts, Role: "user", ContentPreview: "v2"},
 		{SessionID: "sess-reingest", UUID: "msg-r3", Timestamp: ts.Add(time.Second), Role: "assistant", Model: "claude-haiku-4-5-20251001"},
 	}
 
 	err = db.IngestSession(sf, messages2)
 	require.NoError(t, err)
 
-	// Should have 2 messages now, not 3
+	// msg-r1 is updated in place, not added again
 	count, err := db.GetMessageCount()
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
+	var preview string
+	require.NoError(t, db.conn.QueryRow("SELECT content_preview FROM messages WHERE uuid = 'msg-r1'").Scan(&preview))
+	assert.Equal(t, "v2", preview)
 }
 
 func TestRebuildDailyStats(t *testing.T) {
@@ -442,7 +445,7 @@ func TestOpen_FileDB(t *testing.T) {
 	var version int
 	err = db.Conn().QueryRow("SELECT MAX(version) FROM schema_version").Scan(&version)
 	require.NoError(t, err)
-	assert.Equal(t, 2, version)
+	assert.Equal(t, 3, version)
 }
 
 func TestExtractProjectName(t *testing.T) {

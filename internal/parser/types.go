@@ -89,6 +89,7 @@ type ParsedMessage struct {
 	SessionID  string
 	UUID       string
 	ParentUUID string
+	MessageID  string // API message ID; lines split from one API message share it
 	Timestamp  time.Time
 	Role       string // "user" or "assistant"
 	Model      string

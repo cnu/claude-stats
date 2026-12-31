@@ -67,6 +67,7 @@ func ParseLine(data []byte) (*ParsedMessage, error) {
 	if raw.Message != nil {
 		msg.Role = raw.Message.Role
 		msg.Model = raw.Message.Model
+		msg.MessageID = raw.Message.ID
 
 		if raw.Message.Usage != nil {
 			msg.Usage = *raw.Message.Usage

@@ -157,6 +157,12 @@ func runIngest(cmd *cobra.Command, args []string) error {
 			fmt.Printf(" [%d unchanged files skipped]", skippedFiles)
 		}
 		fmt.Println()
+
+		if needs, err := database.NeedsUsageRepair(); err != nil {
+			slog.Warn("failed to check stored usage", "error", err)
+		} else if needs {
+			fmt.Println("Older messages have double-counted usage. Run `claude-stats recalc` once to correct them.")
+		}
 	}
 
 	return nil

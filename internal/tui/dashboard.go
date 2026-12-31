@@ -16,6 +16,8 @@ type DashboardModel struct {
 	loading bool
 	width   int
 	height  int
+
+	needsRepair bool // old messages still have double-counted usage
 }
 
 // NewDashboard creates a new dashboard model.
@@ -40,6 +42,7 @@ func (m DashboardModel) Update(msg tea.Msg) (DashboardModel, tea.Cmd) {
 			m.summary = msg.Summary
 			m.daily = msg.Daily
 			m.models = msg.Models
+			m.needsRepair = msg.NeedsRepair
 		}
 	}
 	return m, nil
@@ -61,6 +64,12 @@ func (m DashboardModel) View() string {
 	}
 
 	var sections []string
+
+	if m.needsRepair {
+		sections = append(sections, ErrorStyle.Width(cardWidth).Render(
+			"Totals are too high: older messages have double-counted usage. "+
+				"Quit, run `claude-stats recalc` once, then reopen."))
+	}
 
 	// Summary card
 	sections = append(sections, m.renderSummary(cardWidth))

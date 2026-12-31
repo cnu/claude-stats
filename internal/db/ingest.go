@@ -45,8 +45,9 @@ func (db *DB) UpdateIngestMeta(path string, size int64, modTime time.Time, lineC
 	return nil
 }
 
-// IngestSession inserts all messages and tool uses from a parsed session into the database.
-// It computes costs and aggregates session-level stats.
+// IngestSession stores all messages and tool uses from a parsed session file.
+// It computes costs and aggregates session-level stats. Messages already in the
+// database are updated in place, so subagent messages of the session are kept.
 func (db *DB) IngestSession(sessionFile parser.SessionFile, messages []parser.ParsedMessage) error {
 	if len(messages) == 0 {
 		return nil
@@ -58,36 +59,101 @@ func (db *DB) IngestSession(sessionFile parser.SessionFile, messages []parser.Pa
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	// Delete existing data for this session (for re-ingestion)
 	sessionID := messages[0].SessionID
-	if _, err := tx.Exec("DELETE FROM tool_uses WHERE session_id = ?", sessionID); err != nil {
-		return fmt.Errorf("delete old tool_uses: %w", err)
-	}
-	if _, err := tx.Exec("DELETE FROM messages WHERE session_id = ?", sessionID); err != nil {
-		return fmt.Errorf("delete old messages: %w", err)
-	}
-	if _, err := tx.Exec("DELETE FROM sessions WHERE session_id = ?", sessionID); err != nil {
-		return fmt.Errorf("delete old session: %w", err)
+
+	var projectDir, gitBranch, version string
+	firstMsg, lastMsg := messages[0].Timestamp.UnixMilli(), messages[0].Timestamp.UnixMilli()
+	for _, msg := range messages {
+		firstMsg = min(firstMsg, msg.Timestamp.UnixMilli())
+		lastMsg = max(lastMsg, msg.Timestamp.UnixMilli())
+		if projectDir == "" {
+			projectDir = msg.CWD
+		}
+		if msg.GitBranch != "" {
+			gitBranch = msg.GitBranch
+		}
+		if msg.Version != "" {
+			version = msg.Version
+		}
 	}
 
-	// Insert session placeholder first to satisfy FK constraints on messages
-	if _, err := tx.Exec(
-		"INSERT INTO sessions (session_id, file_path) VALUES (?, ?)",
-		sessionID, sessionFile.Path,
+	// The times from the file remain only if the session owns no messages,
+	// because every line is a copy from the session it resumed.
+	if _, err := tx.Exec(`
+		INSERT INTO sessions (session_id, file_path, project_dir, project_name, git_branch, claude_version,
+			first_message_at, last_message_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(session_id) DO UPDATE SET
+			file_path = excluded.file_path, project_dir = excluded.project_dir,
+			project_name = excluded.project_name, git_branch = excluded.git_branch,
+			claude_version = excluded.claude_version,
+			first_message_at = excluded.first_message_at, last_message_at = excluded.last_message_at`,
+		sessionID, sessionFile.Path, projectDir, extractProjectName(projectDir), gitBranch, version, firstMsg, lastMsg,
 	); err != nil {
-		return fmt.Errorf("insert session placeholder: %w", err)
+		return fmt.Errorf("upsert session: %w", err)
 	}
 
-	// Prepare statements
-	msgStmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO messages (uuid, session_id, parent_uuid, timestamp, role, model,
-			input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens,
-			cost_usd, cost_recorded, duration_ms, content_preview)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err := storeMessages(tx, sessionID, messages); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// IngestSubagent adds subagent messages to their parent session.
+// It stores messages and tool uses, then updates the session aggregates.
+func (db *DB) IngestSubagent(sessionFile parser.SessionFile, messages []parser.ParsedMessage) error {
+	if len(messages) == 0 {
+		return nil
+	}
+
+	tx, err := db.conn.Begin()
 	if err != nil {
-		return fmt.Errorf("prepare message insert: %w", err)
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	// The parent may not exist if its main file has not been ingested. The
+	// placeholder is completed when it is.
+	if _, err := tx.Exec("INSERT INTO sessions (session_id, file_path) VALUES (?, ?) ON CONFLICT(session_id) DO NOTHING",
+		sessionFile.SessionID, sessionFile.Path); err != nil {
+		return fmt.Errorf("insert placeholder session: %w", err)
+	}
+
+	if err := storeMessages(tx, sessionFile.SessionID, messages); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// storeMessages upserts messages and their tool uses, counts the usage of each
+// API message once, and refreshes the aggregates of every affected session.
+func storeMessages(tx *sql.Tx, sessionID string, messages []parser.ParsedMessage) error {
+	// A message copied into a second file (a resumed session) keeps its
+	// original session and time.
+	msgStmt, err := tx.Prepare(`
+		INSERT INTO messages (uuid, session_id, parent_uuid, timestamp, role, model,
+			input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens,
+			cost_usd, cost_recorded, duration_ms, content_preview, api_message_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(uuid) DO UPDATE SET
+			parent_uuid = excluded.parent_uuid, role = excluded.role, model = excluded.model,
+			input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens,
+			cache_creation_input_tokens = excluded.cache_creation_input_tokens,
+			cache_read_input_tokens = excluded.cache_read_input_tokens,
+			cost_usd = excluded.cost_usd, cost_recorded = excluded.cost_recorded,
+			duration_ms = excluded.duration_ms, content_preview = excluded.content_preview,
+			api_message_id = excluded.api_message_id
+		RETURNING session_id`)
+	if err != nil {
+		return fmt.Errorf("prepare message upsert: %w", err)
 	}
 	defer msgStmt.Close() //nolint:errcheck
+
+	delToolStmt, err := tx.Prepare("DELETE FROM tool_uses WHERE message_uuid = ?")
+	if err != nil {
+		return fmt.Errorf("prepare tool_use delete: %w", err)
+	}
+	defer delToolStmt.Close() //nolint:errcheck
 
 	toolStmt, err := tx.Prepare(`
 		INSERT INTO tool_uses (message_uuid, session_id, tool_name, tool_input_preview, timestamp)
@@ -97,169 +163,8 @@ func (db *DB) IngestSession(sessionFile parser.SessionFile, messages []parser.Pa
 	}
 	defer toolStmt.Close() //nolint:errcheck
 
-	// Session aggregation variables
-	var (
-		projectDir   string
-		projectName  string
-		gitBranch    string
-		version      string
-		firstMsg     int64
-		lastMsg      int64
-		userCount    int
-		asstCount    int
-		totalInput   int
-		totalOutput  int
-		totalCCreate int
-		totalCRead   int
-		totalCost    float64
-		totalDurMs   int64
-	)
-
-	for i, msg := range messages {
-		tsMs := msg.Timestamp.UnixMilli()
-
-		// Calculate cost
-		var costUSD float64
-		if msg.CostUSD != nil {
-			costUSD = *msg.CostUSD
-		} else if msg.Role == "assistant" {
-			costUSD = pricing.CalculateCost(
-				msg.Model,
-				msg.Usage.InputTokens,
-				msg.Usage.OutputTokens,
-				msg.Usage.CacheCreationInputTokens,
-				msg.Usage.CacheReadInputTokens,
-			)
-		}
-
-		if _, err := msgStmt.Exec(
-			msg.UUID, sessionID, msg.ParentUUID, tsMs, msg.Role, msg.Model,
-			msg.Usage.InputTokens, msg.Usage.OutputTokens,
-			msg.Usage.CacheCreationInputTokens, msg.Usage.CacheReadInputTokens,
-			costUSD, msg.CostUSD != nil, msg.DurationMs, msg.ContentPreview,
-		); err != nil {
-			return fmt.Errorf("insert message %s: %w", msg.UUID, err)
-		}
-
-		// Insert tool uses
-		for _, tu := range msg.ToolUses {
-			if _, err := toolStmt.Exec(msg.UUID, sessionID, tu.Name, tu.InputPreview, tsMs); err != nil {
-				return fmt.Errorf("insert tool_use: %w", err)
-			}
-		}
-
-		// Aggregate session stats
-		if i == 0 {
-			projectDir = msg.CWD
-			projectName = extractProjectName(msg.CWD)
-			gitBranch = msg.GitBranch
-			version = msg.Version
-			firstMsg = tsMs
-		}
-		// Update metadata from any message that has it
-		if msg.CWD != "" && projectDir == "" {
-			projectDir = msg.CWD
-			projectName = extractProjectName(msg.CWD)
-		}
-		if msg.GitBranch != "" {
-			gitBranch = msg.GitBranch
-		}
-		if msg.Version != "" {
-			version = msg.Version
-		}
-
-		lastMsg = tsMs
-
-		switch msg.Role {
-		case "user":
-			userCount++
-		case "assistant":
-			asstCount++
-		}
-
-		totalInput += msg.Usage.InputTokens
-		totalOutput += msg.Usage.OutputTokens
-		totalCCreate += msg.Usage.CacheCreationInputTokens
-		totalCRead += msg.Usage.CacheReadInputTokens
-		totalCost += costUSD
-	}
-
-	// Compute duration from first to last message timestamp
-	totalDurMs = lastMsg - firstMsg
-
-	// Update session with aggregated stats
-	if _, err := tx.Exec(`
-		UPDATE sessions SET
-			project_dir = ?, project_name = ?, git_branch = ?,
-			claude_version = ?, first_message_at = ?, last_message_at = ?,
-			message_count = ?, user_message_count = ?, assistant_message_count = ?,
-			total_input_tokens = ?, total_output_tokens = ?,
-			total_cache_create_tokens = ?, total_cache_read_tokens = ?,
-			total_cost_usd = ?, total_duration_ms = ?
-		WHERE session_id = ?`,
-		projectDir, projectName, gitBranch,
-		version, firstMsg, lastMsg, len(messages),
-		userCount, asstCount,
-		totalInput, totalOutput, totalCCreate, totalCRead,
-		totalCost, totalDurMs,
-		sessionID,
-	); err != nil {
-		return fmt.Errorf("update session: %w", err)
-	}
-
-	return tx.Commit()
-}
-
-// IngestSubagent appends subagent messages to an existing parent session.
-// It inserts messages and tool uses, then updates the session aggregates.
-func (db *DB) IngestSubagent(sessionFile parser.SessionFile, messages []parser.ParsedMessage) error {
-	if len(messages) == 0 {
-		return nil
-	}
-
-	sessionID := sessionFile.SessionID
-
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck
-
-	// Ensure parent session exists (it may not if subagent is processed before main file)
-	var exists int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM sessions WHERE session_id = ?", sessionID).Scan(&exists); err != nil {
-		return fmt.Errorf("check parent session: %w", err)
-	}
-	if exists == 0 {
-		// Create a placeholder session — will be updated when main file is ingested
-		if _, err := tx.Exec("INSERT INTO sessions (session_id, file_path) VALUES (?, ?)",
-			sessionID, sessionFile.Path); err != nil {
-			return fmt.Errorf("insert placeholder session: %w", err)
-		}
-	}
-
-	// Delete previously ingested messages from this subagent file to allow re-ingestion.
-	// We use a prefix match on the UUID to identify subagent messages by their source file.
-	// Instead, just delete by matching the subagent file path in ingest_meta and re-insert.
-	// Since subagent UUIDs are unique, INSERT OR IGNORE handles duplicates.
-
-	msgStmt, err := tx.Prepare(`
-		INSERT OR IGNORE INTO messages (uuid, session_id, parent_uuid, timestamp, role, model,
-			input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens,
-			cost_usd, cost_recorded, duration_ms, content_preview)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("prepare message insert: %w", err)
-	}
-	defer msgStmt.Close() //nolint:errcheck
-
-	toolStmt, err := tx.Prepare(`
-		INSERT OR IGNORE INTO tool_uses (message_uuid, session_id, tool_name, tool_input_preview, timestamp)
-		VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("prepare tool_use insert: %w", err)
-	}
-	defer toolStmt.Close() //nolint:errcheck
+	affected := map[string]bool{sessionID: true}
+	apiIDs := make(map[string]bool)
 
 	for _, msg := range messages {
 		tsMs := msg.Timestamp.UnixMilli()
@@ -277,44 +182,61 @@ func (db *DB) IngestSubagent(sessionFile parser.SessionFile, messages []parser.P
 			)
 		}
 
-		if _, err := msgStmt.Exec(
+		var owner string
+		if err := msgStmt.QueryRow(
 			msg.UUID, sessionID, msg.ParentUUID, tsMs, msg.Role, msg.Model,
 			msg.Usage.InputTokens, msg.Usage.OutputTokens,
 			msg.Usage.CacheCreationInputTokens, msg.Usage.CacheReadInputTokens,
-			costUSD, msg.CostUSD != nil, msg.DurationMs, msg.ContentPreview,
-		); err != nil {
-			return fmt.Errorf("insert subagent message %s: %w", msg.UUID, err)
+			costUSD, msg.CostUSD != nil, msg.DurationMs, msg.ContentPreview, msg.MessageID,
+		).Scan(&owner); err != nil {
+			return fmt.Errorf("upsert message %s: %w", msg.UUID, err)
+		}
+		affected[owner] = true
+		if msg.Role == "assistant" && msg.MessageID != "" {
+			apiIDs[msg.MessageID] = true
 		}
 
+		if _, err := delToolStmt.Exec(msg.UUID); err != nil {
+			return fmt.Errorf("delete old tool_uses: %w", err)
+		}
 		for _, tu := range msg.ToolUses {
-			if _, err := toolStmt.Exec(msg.UUID, sessionID, tu.Name, tu.InputPreview, tsMs); err != nil {
-				return fmt.Errorf("insert subagent tool_use: %w", err)
+			if _, err := toolStmt.Exec(msg.UUID, owner, tu.Name, tu.InputPreview, tsMs); err != nil {
+				return fmt.Errorf("insert tool_use: %w", err)
 			}
 		}
 	}
 
-	// Update session aggregates from all messages (main + subagent)
+	if err := mergeUsageByAPIID(tx, apiIDs, affected); err != nil {
+		return err
+	}
+	for id := range affected {
+		if err := updateSessionAggregates(tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// updateSessionAggregates recomputes the session totals from its messages.
+func updateSessionAggregates(tx *sql.Tx, sessionID string) error {
 	if _, err := tx.Exec(`
-		UPDATE sessions SET
-			message_count = (SELECT COUNT(*) FROM messages WHERE session_id = ?),
-			user_message_count = (SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'user'),
-			assistant_message_count = (SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'assistant'),
-			total_input_tokens = (SELECT COALESCE(SUM(input_tokens), 0) FROM messages WHERE session_id = ?),
-			total_output_tokens = (SELECT COALESCE(SUM(output_tokens), 0) FROM messages WHERE session_id = ?),
-			total_cache_create_tokens = (SELECT COALESCE(SUM(cache_creation_input_tokens), 0) FROM messages WHERE session_id = ?),
-			total_cache_read_tokens = (SELECT COALESCE(SUM(cache_read_input_tokens), 0) FROM messages WHERE session_id = ?),
-			total_cost_usd = (SELECT COALESCE(SUM(cost_usd), 0) FROM messages WHERE session_id = ?),
-			last_message_at = (SELECT MAX(timestamp) FROM messages WHERE session_id = ?),
-			total_duration_ms = (SELECT MAX(timestamp) - MIN(timestamp) FROM messages WHERE session_id = ?)
-		WHERE session_id = ?`,
-		sessionID, sessionID, sessionID, sessionID, sessionID,
-		sessionID, sessionID, sessionID, sessionID, sessionID,
-		sessionID,
-	); err != nil {
+		UPDATE sessions SET (message_count, user_message_count, assistant_message_count,
+			total_input_tokens, total_output_tokens,
+			total_cache_create_tokens, total_cache_read_tokens, total_cost_usd,
+			first_message_at, last_message_at, total_duration_ms) = (
+			SELECT COUNT(*),
+				COALESCE(SUM(role = 'user'), 0), COALESCE(SUM(role = 'assistant'), 0),
+				COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+				COALESCE(SUM(cache_creation_input_tokens), 0), COALESCE(SUM(cache_read_input_tokens), 0),
+				COALESCE(SUM(cost_usd), 0),
+				COALESCE(MIN(timestamp), sessions.first_message_at),
+				COALESCE(MAX(timestamp), sessions.last_message_at),
+				COALESCE(MAX(timestamp) - MIN(timestamp), 0)
+			FROM messages WHERE session_id = ?)
+		WHERE session_id = ?`, sessionID, sessionID); err != nil {
 		return fmt.Errorf("update session aggregates: %w", err)
 	}
-
-	return tx.Commit()
+	return nil
 }
 
 // RebuildDailyStats rebuilds the daily_stats table from messages data.
