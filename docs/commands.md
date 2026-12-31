@@ -262,6 +262,55 @@ Sessions must be ingested (`claude-stats ingest`) before they can be found; the 
 
 ---
 
+## `wrapped`
+
+Shows a summary of one year. Ingests new files first.
+
+```bash
+claude-stats wrapped [flags]
+```
+
+### Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--year <year>` | This year; in January, last year | Year to show |
+| `--format <fmt>` | `text` | Output format: `text`, `json`, `markdown` |
+| `-o, --output <file>` | stdout | Output file |
+| `--include <file>` | | Database dump of another machine to combine. Repeat for more machines |
+| `--hide-projects` | `false` | Replace project names with `Project 1`, `Project 2`, ... |
+| `--skip-ingest` | `false` | Do not ingest new files first |
+
+### How the Numbers Are Calculated
+
+- **Dates** use `--timezone` for the limits of the year, the days, and the hours.
+- **Top models and projects** are sorted by cost. The favorite model of a month is the one with the highest cost.
+- **Projects**: a worktree counts as part of its repository, and temporary folders count as one project.
+- **Longest session** is active time: pauses of 15 minutes or more do not count.
+- **Peak hour and weekday** are the ones with the most messages, including tool results and subagent messages.
+- **Saved by caching** compares the cost with the same tokens at the normal input price, after the extra price of cache writes.
+
+### Combining Machines
+
+Each machine has its own database. To combine them:
+
+```bash
+# On the other machine
+claude-stats ingest
+claude-stats export dump -o laptop.db
+
+# Copy laptop.db to this machine, then
+claude-stats wrapped --include laptop.db
+```
+
+The included file is opened read-only, and nothing is imported into your database. Messages that are on both machines, for example because a session moved, are counted once. When you combine machines, all costs are calculated again with the prices on this machine, so the total can differ slightly from the sum of the dashboards.
+
+Make the dump with a version that has the `wrapped` command. With version 0.4.1, `export dump` can miss recent data, so use `sqlite3 ~/.claude-stats/claude-stats.db "VACUUM INTO 'laptop.db'"` instead. Dumps from earlier versions are refused.
+
+The dump contains your project paths and the start of each message, so do not share it.
+
+---
+
 ## `export`
 
 Export structured reports and data for use outside the TUI.
@@ -349,7 +398,7 @@ claude-stats export cost-summary --format json -o report.json
 
 ### `export dump`
 
-Copy the SQLite database file for backup or sharing.
+Copy the SQLite database for backup, or to combine machines with [`wrapped`](#wrapped).
 
 ```bash
 claude-stats export dump -o <file>
@@ -364,7 +413,7 @@ claude-stats export dump -o backup.db
 claude-stats export dump -o ~/Dropbox/claude-stats-backup.db
 ```
 
-The dump is a full copy of the SQLite file. You can open it with any SQLite client (`sqlite3`, DB Browser, etc.).
+The dump is a complete copy of the database, also while another process uses it. The database is not migrated or changed. An existing output file is replaced, unless it is a database in use (a non-empty `-wal` file is beside it). You can open it with any SQLite client (`sqlite3`, DB Browser, etc.).
 
 ---
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `wrapped` command — your year in review, as text, JSON, or Markdown. `--include` combines database dumps from other machines and counts messages that are on several machines once.
+
+### Fixed
+
+- `export dump` could miss recent data that was still in SQLite's write-ahead log (`claude-stats.db-wal`). Backups made with earlier versions can be incomplete if claude-stats was running or did not exit cleanly.
+
+### Changed
+
+- The "Ingested N new/updated files" message before the TUI starts goes to stderr.
+
 ## [0.4.1] - 2026-12-31
 
 **Token and cost totals decrease, typically by about half.** Earlier versions counted the usage of one API message several times. After you upgrade, back up with `claude-stats export dump -o backup.db`, run `claude-stats ingest`, then run `claude-stats recalc` once.

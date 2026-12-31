@@ -111,6 +111,19 @@ claude-stats search "flamingo" --project my-app      # Only one project
 claude-stats search "TODO" --case-sensitive --limit 5
 ```
 
+### `wrapped`
+
+Shows your year in review: totals, top models, projects and tools, work pattern, streak and other records, cache savings, and the cost of each month. Ingests new files first.
+
+```bash
+claude-stats wrapped                                  # This year (in January: last year)
+claude-stats wrapped --year 2026 --hide-projects      # Without project names, for sharing
+claude-stats wrapped --format markdown -o wrapped.md  # Or --format json
+claude-stats wrapped --include laptop.db              # Combine with a dump from another machine
+```
+
+To combine machines, run `claude-stats ingest` and `claude-stats export dump -o laptop.db` on the other machine, and copy the file here. See [Combining Machines](docs/commands.md#combining-machines).
+
 ### `export`
 
 Export structured reports for external use.
@@ -221,7 +234,7 @@ Cache writes are priced at the 5-minute rate (1.25x input). Model IDs are matche
 
 ```
 cmd/claude-stats/main.go       Entrypoint
-internal/cli/                   Cobra commands (ingest, recalc, query, search, export, tui, completion, version)
+internal/cli/                   Cobra commands (ingest, recalc, query, search, wrapped, export, tui, completion, version)
 internal/parser/                JSONL parsing (stream-based, lenient)
 internal/db/                    SQLite schema, migrations, queries
 internal/analyzer/              Stats computation
@@ -229,6 +242,7 @@ internal/pricing/               Model pricing lookup
 internal/nlquery/               Natural language to SQL pattern matching
 internal/search/                Full-transcript keyword search
 internal/tui/                   Bubble Tea TUI screens (6 tabs)
+internal/wrapped/               Year in review, for one or more databases
 internal/export/                CSV/JSON/Markdown + transcript export
 ```
 
